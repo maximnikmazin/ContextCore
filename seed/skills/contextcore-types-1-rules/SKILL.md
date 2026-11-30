@@ -7,6 +7,7 @@ not_for: ["writing or changing one note → use contextcore-notes-1-rules"]
 requires: ["none"]
 created: 2026-11-01T03:00:00.000Z
 by: owner
+updated: 2026-11-30T20:23:41.385Z
 ---
 
 # Note type rules
@@ -19,9 +20,12 @@ Where types live
     meaning: <one line>
     fields:
       <field>:
-        value: text | link | date | one of [a, b, …]
+        value: text | link | date | one of [a, b, …] | one or more of [a, b, …] | list of text | list of link | list of date
         required: false
         meaning: <when to fill it>
+  "one or more of" and "list of" make a list field: a note keeps several values in it (a person's companies, a
+  person's circles). Use one only when one note really has several values at once. The server checks each value;
+  a required list needs at least one.
 - system/dictionaries/note-types-suggestions.md: types writers used that are not on the list, one line each:
   "<type> | <note path> | <date>". The server adds them. They are not approved types.
 

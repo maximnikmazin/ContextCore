@@ -1,0 +1,15 @@
+type: organization
+meaning: A company or organization the owner is connected with or keeps for later, outside the owner's own projects. Its people go in the text as links to their person notes ([[file name]]); its other names go in other_names.
+fields:
+  what:
+    value: text
+    required: false
+    meaning: What it is and does, in one short line. Include when known.
+  relation:
+    value: one of [employer, former employer, client, partner, provider, other]
+    required: false
+    meaning: The owner's main relation to it now (provider = it sells the owner a service). Several apply → the main one here, the others in the text; a field holds one value until list fields exist. No relation yet → leave out.
+  link:
+    value: link
+    required: false
+    meaning: Its own web site, when known. Several → the main one here, the others in the text.

@@ -7,6 +7,7 @@ not_for: ["rules for notes, tasks or note types → use that layer's skill (cont
 requires: ["none"]
 created: 2026-11-01T03:00:00.000Z
 by: owner
+updated: 2026-11-30T20:23:41.385Z
 ---
 
 # System rules
@@ -23,8 +24,8 @@ Changing them
 3. Show the owner the exact change: the old lines and the new ones. Ask one question: save it?
 4. Save only after the owner's clear yes in this chat to that change. "No", no answer or another topic → save
    nothing. The owner changes the request → show the new change and ask again.
-5. Replace only those lines (nm.write(path, {replace: [old, new]}, version)); every other line stays word for
-   word. Never send the whole file.
+5. Replace only those lines (nm.write(path, {replace: [old, new]}, version); several spots in one write:
+   {replace: [[old1, new1], [old2, new2]]}); every other line stays word for word. Never send the whole file.
 6. Say what changed, in plain words.
 A new how-to → a new skill (skills/<name>/SKILL.md), after the same yes. Never change an installed skill (start
 shows no "the owner's own" on it).

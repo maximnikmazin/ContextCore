@@ -688,14 +688,25 @@ function makeApi(S, agent, calls) {
     if (typeof where !== "object" || Array.isArray(where)) throw C.bad('where must be an object of meta fields, e.g. {type: "idea", origin: "owner"}.', 'nm.find({where: {type: "idea"}}).');
     if (opts.cursor !== void 0 && !String(opts.query || "").trim() && !Object.keys(where).length) throw C.bad("A cursor continues a search: send it with the same query (or the same where).", 'nm.find({query: "<the same query>", cursor: "<the cursor>"}).');
     const q = tokens(opts.query || "");
+    const typeOf = new Map();
+    const listWords = (meta) => {
+      if (typeof meta.type !== "string") return "";
+      if (!typeOf.has(meta.type)) typeOf.set(meta.type, view.typeFile(meta.type));
+      const tf = typeOf.get(meta.type);
+      return tf ? Object.entries(tf.fields).filter(([, d]) => d.spec.list).flatMap(([k]) => [].concat(meta[k] ?? [])).join(" ") : "";
+    };
     const matchWhere = (obj) => Object.entries(where).every(([k, want]) => {
       const have = obj[k];
       const wants = Array.isArray(want) ? want : [want];
+      if (k === "tags" && want !== null) {
+        const hs = [].concat(have ?? []).map(C.tagKey);
+        return wants.some((w) => hs.includes(C.tagKey(w)));
+      }
       if (Array.isArray(have)) return wants.some((w) => have.includes(w));
       return wants.some((w) => w === have || w === null && have === void 0 || w === false && have === void 0 && k === "archived");
     });
     const noteSpaces = spaces.filter((s) => s !== "todo" && s !== "skills");
-    if (VECTORS && q.length && noteSpaces.length) return findNotes(opts, spaces, noteSpaces, matchWhere, q);
+    if (VECTORS && q.length && noteSpaces.length) return findNotes(opts, spaces, noteSpaces, matchWhere, q, listWords);
     const scoreOf = (title, body) => {
       if (!q.length) return 1;
       const tt = new Set(tokens(title));
@@ -721,7 +732,7 @@ function makeApi(S, agent, calls) {
         continue;
       }
       if (skillRank && space === "skills") continue;
-      let s = scoreOf(f.meta.title || p.split("/").pop(), `${p} ${f.text} ${[].concat(f.meta.source || []).join(" ")} ${f.meta.original || ""} ${f.meta.type || ""} ${f.meta.when || ""}`);
+      let s = scoreOf(f.meta.title || p.split("/").pop(), `${p} ${f.text} ${[].concat(f.meta.source || []).join(" ")} ${f.meta.original || ""} ${f.meta.type || ""} ${f.meta.when || ""} ${listWords(f.meta)}`);
       if (!s) continue;
       if (f.meta.origin === "owner") s *= 1.2;
       if (f.meta.origin === "saved") s *= 0.8;
@@ -747,13 +758,13 @@ function makeApi(S, agent, calls) {
     if (start2 + 20 < hits.length) out.cursor = String(start2 + 20);
     return out;
   }
-  async function findNotes(opts, spaces, noteSpaces, matchWhere, q) {
+  async function findNotes(opts, spaces, noteSpaces, matchWhere, q, listWords) {
     const docs = [];
     for (const p of view.paths()) {
       const f = S.files.get(p);
       const sp = spaceOf(p, f);
       if (f.meta.archived === true && sp !== "archive" && opts.where?.archived === void 0) continue;
-      if (noteSpaces.includes(sp) && matchWhere(f.meta)) docs.push({ path: p, title: f.meta.title || "", text: f.text || "", summary: f.meta.summary || "", names: [].concat(f.meta.other_names || []) });
+      if (noteSpaces.includes(sp) && matchWhere(f.meta)) docs.push({ path: p, title: f.meta.title || "", text: f.text || "", summary: `${f.meta.summary || ""} ${listWords(f.meta)}`.trim(), names: [].concat(f.meta.other_names || []) });
     }
     const visible = new Set(docs.map((d) => d.path));
     const words = buildWordIndex(docs).score(opts.query);
@@ -846,10 +857,14 @@ function makeApi(S, agent, calls) {
     if (change.text !== void 0) text = change.text;
     else if (change.append !== void 0) text = appendText(existing ? text : "", change.append);
     else if (change.replace) {
-      const [o, n] = change.replace;
-      const count = o ? text.split(o).length - 1 : 0;
-      if (count !== 1) throw C.refuse("REPLACE_FAILED", count ? `"${o.slice(0, 60)}" is in the text ${count} times.` : `"${o.slice(0, 60)}" is not in the text.`, count ? "Use a longer old string that occurs once." : "Copy the old words exactly from current.text, or send only an append.", { path: p, current: { path: p, text, version: fileVersion(existing) } });
-      text = text.replace(o, () => n);
+      const pairs = C.replacePairs(change.replace), many = pairs.length > 1;
+      pairs.forEach(([o, n], i) => {
+        const count = o ? text.split(o).length - 1 : 0;
+        const which = many ? `Pair ${i + 1} of ${pairs.length}: ` : "";
+        const after = many && i ? " (after the earlier pairs)" : "";
+        if (count !== 1) throw C.refuse("REPLACE_FAILED", count ? `${which}"${o.slice(0, 60)}" is in the text${after} ${count} times.` : `${which}"${o.slice(0, 60)}" is not in the text${after}.`, `${count ? "Use a longer old string that occurs once." : "Copy the old words exactly from current.text, or send only an append."}${many ? " Nothing was saved; send all pairs again." : ""}`, { path: p, ...many ? { pair: i + 1 } : {}, current: { path: p, text: existing.text, version: fileVersion(existing) } });
+        text = text.replace(o, () => n);
+      });
     }
     const meta = C.mergeMeta(existing ? existing.meta : {}, change.meta, p);
     if (cls.area === "skill" && cls.file === "SKILL.md") delete meta.title;
@@ -1491,6 +1506,11 @@ function reset(scenario) {
   let applied = [];
   if (scenario && fs.existsSync(path.join(OVERRIDES, `${scenario}.json`))) applied = applyOverride(S, scenario);
   else if (scenario) applied = [`no override for ${scenario}: base world`];
+  for (const rel of [...S.disk.files.keys()].filter((p) => !S.files.has(p))) {
+    fs.rmSync(path.join(STATE, rel), { force: true });
+    S.disk.files.delete(rel);
+    S.disk.hashes.delete(rel);
+  }
   normalizePositions(S);
   sweep(S);
   S.server.scenario = scenario || null;

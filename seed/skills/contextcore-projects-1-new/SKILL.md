@@ -7,7 +7,7 @@ not_for: ["an idea that is not a project yet → save it with contextcore-notes-
 requires: ["github"]
 created: 2026-10-25T03:00:00.000Z
 by: owner
-updated: 2026-11-28T20:50:18.421Z
+updated: 2026-11-30T10:26:18.423Z
 ---
 
 # Start a new project
@@ -68,3 +68,6 @@ updated: 2026-11-28T20:50:18.421Z
    status: paused | done | archive; successor: <the id of the project that replaced it>, if one did;
    aliases: its other and old names, comma separated, so an agent finds it by any of them.
    Start shows only active projects; the others stay findable with list("projects").
+10. A project file that is no longer needed (a task, a context file, README, STATUS or CRITERIA; never the card)
+   → `write(path, {meta: {archived: true}}, version)`. It leaves list and search, `find({query, in: "archive"})` finds
+   it for 30 days, `{meta: {archived: false}}` brings it back.

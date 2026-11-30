@@ -20,6 +20,40 @@ const REMOVED_META = {
 const SUMMARY_MAX = 600;
 const NAMES_MAX = 10;
 const NAME_MAX = 80;
+const TAGS_MAX = 20;
+const TAG_MAX = 40;
+const TAGS_HELP = `tags: free labels that gather notes across sections, e.g. ["Lisbon", "post idea"]; at most ${TAGS_MAX} per note, each at most ${TAG_MAX} characters. tags: ["…"] adds, {remove: ["…"]} removes, {add: […], remove: […]} does both, null clears them all. Case and extra spaces don't matter. Find: nm.find({where: {tags: "Lisbon"}}).`;
+const normTag = (x) => typeof x === "string" ? x.normalize("NFC").replace(/\s+/g, " ").trim().replace(/^#+\s*/, "") : "";
+const tagKey = (x) => normTag(x).toLowerCase();
+function mergeTags(cur, v, path) {
+  const fail = (why) => refuse("UNKNOWN_VALUE", why, TAGS_HELP, { path, field: "tags" });
+  const items = (x, what) => {
+    const list = Array.isArray(x) ? x : [x];
+    if (!list.length) throw fail(`tags ${what} is an empty list. To clear every tag pass tags: null.`);
+    for (const t of list) {
+      if (typeof t !== "string" || !normTag(t)) throw fail(`A tag must be a non-empty text (got ${JSON.stringify(t)}).`);
+      if (normTag(t).length > TAG_MAX) throw fail(`The tag "${normTag(t).slice(0, 60)}…" is longer than ${TAG_MAX} characters.`);
+    }
+    return list.map(normTag);
+  };
+  let add = [];
+  let remove = [];
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    const keys = Object.keys(v);
+    if (!keys.length || keys.some((k) => k !== "add" && k !== "remove")) throw fail("tags takes a tag, a list of tags, {remove: [tags]}, {add: [tags], remove: [tags]}, or null.");
+    if (v.add !== void 0) add = items(v.add, "add");
+    if (v.remove !== void 0) remove = items(v.remove, "remove").map(tagKey);
+  } else add = items(v, "");
+  const out = [];
+  const seen = new Set();
+  for (const t of [...[].concat(cur || []).map(normTag), ...add]) {
+    const k = tagKey(t);
+    if (!k || seen.has(k) || remove.includes(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out;
+}
 const VECTORS = {
   endeavor: "the owner's main work for income",
   maintenance: "keeping life running: documents, bills, repairs",
@@ -35,7 +69,7 @@ const LEVELS_OVER = 7;
 const normTitle = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w && !["a", "an", "the", "my"].includes(w)).join(" ");
 const topCount = (list) => new Set(list.map((t) => t.day ? `r:${normTitle(t.title)}` : `id:${t.id}`)).size;
 const SKILL_PATH_FIX = 'Write "skills/<name>/SKILL.md" with meta.description.';
-const BRAIN_META = ["title", "type", "origin", "source", "original", "summary", "other_names", "archived", "project"];
+const BRAIN_META = ["title", "type", "origin", "source", "original", "summary", "other_names", "tags", "archived", "project"];
 const SERVER_META = ["unused", "created", "by", "updated", "last_hit", "archived_at", "told_at", "installed"];
 const PROJECT_ROOT_FILES = ["README.md", "STATUS.md", "CRITERIA.md"];
 const PROJECT_PLACES = [...PROJECT_ROOT_FILES, "tasks/<YYMMDD-name>/task.md", "context/<folder>/<file>.md"];
@@ -195,8 +229,13 @@ function checkChange(change) {
   if (body.length > 1) throw bad(`Use only one of text, replace, append (got ${body.join(", ")}).`, "Send only what changes: append to add, replace for one spot.");
   if (change.meta !== void 0 && (typeof change.meta !== "object" || change.meta === null || Array.isArray(change.meta))) throw bad("meta must be an object.", 'meta: {title: "…", type: "idea", …}.');
   for (const k of ["text", "append"]) if (change[k] !== void 0 && typeof change[k] !== "string") throw bad(`${k} must be a string.`, `Pass ${k}: "…".`);
-  if (change.replace !== void 0 && !(Array.isArray(change.replace) && change.replace.length === 2 && change.replace.every((x) => typeof x === "string"))) throw bad("replace must be [old, new] (two strings).", 'replace: ["old words", "new words"].');
+  if (change.replace !== void 0 && !replacePairs(change.replace)) throw bad("replace must be [old, new] (two strings) or a list of such pairs.", 'replace: ["old words", "new words"], or several spots in order: replace: [["old 1", "new 1"], ["old 2", "new 2"]].');
   return body[0];
+}
+const isPair = (x) => Array.isArray(x) && x.length === 2 && x.every((y) => typeof y === "string");
+function replacePairs(r) {
+  if (isPair(r)) return [r];
+  return Array.isArray(r) && r.length && r.every(isPair) ? r : null;
 }
 function serverFields(changeMeta, path) {
   for (const k of Object.keys(changeMeta || {})) if (SERVER_META.includes(k)) throw refuse("SERVER_FIELD", `"${k}" is set by the server only.`, `Leave out meta.${k}.`, { path, field: k });
@@ -207,6 +246,12 @@ function mergeMeta(oldMeta, changeMeta, path) {
     if (k === "asked_owner") continue;
     if (v === null) {
       delete meta[k];
+      continue;
+    }
+    if (k === "tags" && String(path || "").startsWith("brain/")) {
+      const t = mergeTags(meta.tags, v, path);
+      if (t.length) meta.tags = t;
+      else delete meta.tags;
       continue;
     }
     if (k === "source") {
@@ -317,10 +362,16 @@ function checkBrain({ view, agent, path, next, changeMeta, isCreate, change }) {
   if (typeof m.type !== "string" || m.type.length > 40 || /[|\n]/.test(m.type)) throw refuse("UNKNOWN_VALUE", "type must be a short name.", "Pass meta.type as one short word from the type list.", { path, field: "type" });
   const known = view.dict("note-types").map((d) => d.value).includes(m.type);
   for (const [f, def] of Object.entries(tf ? tf.fields : {})) {
+    if (def.spec.list && Array.isArray(m[f]) && !m[f].length && !def.required) throw refuse("UNKNOWN_VALUE", `${f} is an empty list.`, LIST_FIX(f, def), { path, field: f, allowed: def.spec.values });
     if (!has(m[f])) {
       if (def.required) throw refuse("MISSING_FIELD", `A "${m.type}" note needs ${f}.`, `Add meta.${f}: ${def.value}.`, { path, field: f });
       continue;
     }
+    if (def.spec.list) {
+      m[f] = checkListField(f, def, m[f], path);
+      continue;
+    }
+    if (Array.isArray(m[f]) && m[f].length === 1) m[f] = m[f][0];
     if (!fieldValueOk(def.spec, m[f])) throw refuse(def.spec.kind === "date" ? "BAD_DATE" : "UNKNOWN_VALUE", `${f} ${JSON.stringify(m[f])} is not ${def.value}.`, def.spec.kind === "one of" ? "Use one of allowed." : `${f}: ${FIELD_VALUE_HELP[def.spec.kind]}.`, { path, field: f, allowed: def.spec.values });
   }
   if (OLD_ORIGINS[m.origin]) throw refuse("UNKNOWN_VALUE", `origin "${m.origin}" was replaced on 16.11.`, `Use ${OLD_ORIGINS[m.origin]}. ${ORIGIN_HELP}`, { path, field: "origin", allowed: ORIGINS });
@@ -338,6 +389,13 @@ function checkBrain({ view, agent, path, next, changeMeta, isCreate, change }) {
     if (!ok) throw refuse("UNKNOWN_VALUE", `other_names must be a list of 1–${NAMES_MAX} different names, each at most ${NAME_MAX} characters, none the same as the title.`, NAMES_HELP, { path, field: "other_names" });
     m.other_names = list;
   }
+  if (has(m.tags)) {
+    const list = [].concat(m.tags);
+    if (!list.every((x) => typeof x === "string" && normTag(x) && normTag(x).length <= TAG_MAX)) throw refuse("UNKNOWN_VALUE", `Each tag must be a non-empty text of at most ${TAG_MAX} characters.`, TAGS_HELP, { path, field: "tags" });
+    const keys = new Set();
+    m.tags = list.map(normTag).filter((x) => !keys.has(tagKey(x)) && keys.add(tagKey(x)));
+    if (m.tags.length > TAGS_MAX) throw refuse("UNKNOWN_VALUE", `A note can have at most ${TAGS_MAX} tags (this write would make ${m.tags.length}).`, TAGS_HELP, { path, field: "tags" });
+  } else delete m.tags;
   if (m.archived !== void 0 && typeof m.archived !== "boolean") throw refuse("UNKNOWN_VALUE", "archived must be true or false.", "Pass {archived: true} to archive, {archived: false} to bring it back.", { path, field: "archived", allowed: [true, false] });
   if (has(m.project) && !view.projects()[m.project]) throw refuse("UNKNOWN_PROJECT", `There is no project "${m.project}".`, 'Use a project id from list("projects"), or leave project out.', { path, field: "project", allowed: Object.keys(view.projects()) });
   if (m.origin === "saved" && !has(m.source)) throw refuse("NEEDS_SOURCE", "A saved note needs source: the link back to the post, video, article or chat.", 'Add source: ["https://…"] or ["chat DD.MM"].', { path, field: "source" });
@@ -346,15 +404,19 @@ function checkBrain({ view, agent, path, next, changeMeta, isCreate, change }) {
   if (has(m.summary) && !isCreate && change && (change.text !== void 0 || change.replace !== void 0 || change.append !== void 0) && !(changeMeta && "summary" in changeMeta)) hints.push(MSG.summaryCheck);
   return { setMeta: {}, suggestType: known ? null : m.type, hints };
 }
-const TYPE_FILE_FORMAT = "type: <name>\nmeaning: <one line>\nfields:\n  <field>:\n    value: text | link | date | one of [a, b, …]\n    required: true | false\n    meaning: <one line, optional>";
+const TYPE_FILE_FORMAT = "type: <name>\nmeaning: <one line>\nfields:\n  <field>:\n    value: text | link | date | one of [a, b, …] | one or more of [a, b, …] | list of text | list of link | list of date\n    required: true | false\n    meaning: <one line, optional>";
 const FIELD_VALUE_HELP = { text: "text", link: "a link (https://… or site.com/…)", date: "a date YYYY-MM-DD" };
 const unq = (x) => x.replace(/^(["'])(.*)\1$/, "$2");
 function parseValueSpec(v) {
   if (["text", "link", "date"].includes(v)) return { kind: v };
-  const m = String(v).match(/^one of \[(.*)\]$/);
+  let m = String(v).match(/^list of (text|link|date)$/);
+  if (m) return { kind: m[1], list: true };
+  m = String(v).match(/^(one|one or more) of \[(.*)\]$/);
   if (!m) return null;
-  const values = m[1].split(",").map((x) => unq(x.trim())).filter(Boolean);
-  return values.length ? { kind: "one of", values } : null;
+  const values = m[2].split(",").map((x) => unq(x.trim())).filter(Boolean);
+  if (!values.length) return null;
+  if (m[1] === "one") return { kind: "one of", values };
+  return new Set(values).size === values.length ? { kind: "one of", values, list: true } : null;
 }
 function parseTypeFile(text) {
   const out = { type: "", meaning: "", fields: {} };
@@ -388,7 +450,7 @@ function parseTypeFile(text) {
   if (!out.type) throw new Error('no "type:" line');
   for (const [name, f] of Object.entries(out.fields)) {
     f.spec = parseValueSpec(f.value || "");
-    if (!f.spec) throw new Error(`field "${name}": value "${f.value || ""}" is not text, link, date or one of [a, b]`);
+    if (!f.spec) throw new Error(`field "${name}": value "${f.value || ""}" is not text, link, date, one of [a, b], one or more of [a, b] or list of text|link|date (one or more of: no value twice)`);
     if (f.required === void 0 || f.required === "false") f.required = false;
     else if (f.required === "true") f.required = true;
     else throw new Error(`field "${name}": required must be true or false`);
@@ -397,11 +459,30 @@ function parseTypeFile(text) {
 }
 const validDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v + "T00:00:00Z")) && (new Date(v + "T00:00:00Z")).toISOString().slice(0, 10) === v;
 function fieldValueOk(spec, v) {
+  if (spec.list) return Array.isArray(v) && v.length > 0 && new Set(v).size === v.length && v.every((x) => fieldValueOk({ ...spec, list: false }, x));
   if (typeof v !== "string" || !v.trim()) return false;
   if (spec.kind === "text") return true;
   if (spec.kind === "link") return /^https?:\/\/\S+$/.test(v) || /^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(v);
   if (spec.kind === "date") return validDate(v);
   return spec.values.includes(v);
+}
+const LIST_FIX = (f, def) => `${f} is a list: meta.${f}: [${def.spec.kind === "one of" ? def.spec.values.slice(0, 2).map((x) => `"${x}"`).join(", ") : `"<${def.spec.kind}>", …`}] (${def.value}); the list you send replaces the old one; {${f}: null} removes it.`;
+function checkListField(f, def, v, path) {
+  const list = typeof v === "string" ? [v] : v;
+  const fix = LIST_FIX(f, def);
+  if (!Array.isArray(list)) throw refuse("UNKNOWN_VALUE", `${f} must be a list (got ${JSON.stringify(v)}).`, fix, { path, field: f, allowed: def.spec.values });
+  if (!list.length) throw refuse("UNKNOWN_VALUE", `${f} is an empty list.`, fix, { path, field: f, allowed: def.spec.values });
+  const one = { ...def.spec, list: false };
+  const out = list.map((x) => typeof x === "string" ? x.trim() : x);
+  for (const x of out) {
+    if (fieldValueOk(one, x)) continue;
+    const kind = typeof x !== "string" ? "UNKNOWN_VALUE" : one.kind === "date" ? "BAD_DATE" : "UNKNOWN_VALUE";
+    const what = Array.isArray(x) ? "a list inside the list" : JSON.stringify(x);
+    throw refuse(kind, `${f}: ${what} is not ${one.kind === "one of" ? `one of [${one.values.join(", ")}]` : FIELD_VALUE_HELP[one.kind]}.`, one.kind === "one of" ? `Each value is one of allowed. ${fix}` : fix, { path, field: f, allowed: def.spec.values });
+  }
+  const twice = out.find((x, i) => out.indexOf(x) !== i);
+  if (twice !== void 0) throw refuse("UNKNOWN_VALUE", `${f}: "${twice}" is listed twice.`, fix, { path, field: f });
+  return out;
 }
 function checkTypeFile({ view, agent, path, cls, next, changeMeta }) {
   needRights(view, agent, ["types", "system"], "change note type files");
@@ -423,6 +504,10 @@ ${TYPE_FILE_FORMAT}`, { path, field: clash });
   for (const f of Object.keys(old ? old.fields : {}).filter((x) => !(x in t.fields))) {
     const n = view.paths().filter((p) => p.startsWith("brain/") && view.file(p).meta.type === cls.type && has(view.file(p).meta[f])).length;
     if (n) throw refuse("IN_USE", `"${f}" is used by ${n} notes, so it can't be removed.`, `Remove ${f} from those notes first, or keep it.`, { path, field: f });
+  }
+  for (const f of Object.keys(old ? old.fields : {}).filter((x) => old.fields[x].spec.list && x in t.fields && !t.fields[x].spec.list)) {
+    const n = view.paths().filter((p) => p.startsWith("brain/") && view.file(p).meta.type === cls.type && Array.isArray(view.file(p).meta[f]) && view.file(p).meta[f].length > 1).length;
+    if (n) throw refuse("IN_USE", `"${f}" holds several values in ${n} notes, so it can't become a single value.`, `Leave one value in each of those notes first, or keep "${old.fields[f].value}".`, { path, field: f });
   }
   return { setMeta: {} };
 }
@@ -736,7 +821,10 @@ export {
   SKILL_PATH_FIX,
   SPACES,
   SUMMARY_MAX,
+  TAGS_HELP,
+  TAGS_MAX,
   TAG_LINE_FORMAT,
+  TAG_MAX,
   TASK_FIELDS,
   TASK_LIMITS_PATH,
   TASK_LIMIT_BOUNDS,
@@ -763,6 +851,7 @@ export {
   mergeMeta,
   needRight,
   normPath,
+  normTag,
   normTitle,
   parseAccessYaml,
   parseDict,
@@ -770,9 +859,11 @@ export {
   parseValueSpec,
   preCheck,
   refuse,
+  replacePairs,
   sameCodeRefused,
   serverFields,
   skillRights,
+  tagKey,
   taskLimitsFrom,
   topCount,
   vectorLines

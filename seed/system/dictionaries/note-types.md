@@ -10,6 +10,7 @@ saved — outside material kept for later: a post, video, message or article, or
 book — an outside book kept as a resource
 tool — an outside tool, app or service the owner may use
 place — a place in the world the owner may go to
+organization — a company or organization the owner is connected with or keeps for later (an employer, a client, a partner, a provider): what it is, how it relates to the owner, its site, its people. Not the owner's own project (its project card); a product the owner may use → tool, and its maker gets an organization note only when the owner deals with the company itself; a person → person, linked from the organization's text; a topic page over many notes → hub
 template — text to reuse, prompts too
 record — what happened at a call or meeting on no project
 list — many of one kind in one note

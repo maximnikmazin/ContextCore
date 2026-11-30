@@ -7,7 +7,7 @@ not_for: ["an idea or something to keep → use contextcore-notes-1-rules","a ne
 requires: ["none"]
 created: 2026-10-25T03:00:00.000Z
 by: owner
-updated: 2026-11-28T09:57:35.236Z
+updated: 2026-11-30T20:23:41.385Z
 ---
 
 # Task rules
@@ -147,4 +147,4 @@ API
   parent: task id, up to 2 levels below a top task; a step takes its parent's project and vector
   project: project id | null · vector: endeavor | maintenance | wellbeing | growth | joy
   deadline, day: YYYY-MM-DD · add_comment: adds one dated line · comment: replaces all
-  this skill: nm.write("skills/contextcore-tasks-1-rules/SKILL.md", {replace: [old, new]}, version)
+  this skill: nm.write("skills/contextcore-tasks-1-rules/SKILL.md", {replace: [old, new] or [[old, new], …]}, version)
