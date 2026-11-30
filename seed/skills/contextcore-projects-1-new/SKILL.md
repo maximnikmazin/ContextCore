@@ -7,6 +7,7 @@ not_for: ["an idea that is not a project yet → save it with contextcore-notes-
 requires: ["github"]
 created: 2026-10-25T03:00:00.000Z
 by: owner
+updated: 2026-11-28T20:50:18.421Z
 ---
 
 # Start a new project
@@ -60,6 +61,7 @@ by: owner
    (mac empty with no Mac).
    Anything more agents should know (where the code lives): after the fields, one empty line, then free text.
    Write only the card to ContextCoreMCP; never README, STATUS, CRITERIA, tasks/ or context/.
+   Card fields: what, repo, Mac folder, status. If there is a repo, add: Tasks, ideas, decisions: <repo>/tasks and <repo>/context (source of truth, never copied here).
 8. Reply: "Made the private project <name>." Say the vector in its plain words ("filed under your main work"),
    so the owner can correct it. No paths, commands or repo names.
 9. The owner pauses, finishes or drops a project, or another project replaces it → change only its card:

@@ -50,6 +50,8 @@ Do: ask these in order; the first yes decides.
 7. Is it material the owner may reread that no project owns (a list, an idea, a thought)? → The owner's notes. Material useful across projects can be one general note with project links.
 8. Is it your own working record (what you ran, checked or are waiting for)? → Your data/.
 
+Projects with a repo: the repo is the only home for that project's tasks, ideas and decisions (the Mac folder holds the same files); never keep or copy them in ContextCore, because coding tools such as Claude Code cannot see it. The ContextCore project card holds only what, repo, Mac folder and short status. Decisions that affect several projects go into shared rules. The owner's task list is for projects without a repo and for non-project work. ContextCore agents can read the repo and the Mac folder.
+
 Keep the relevant details supplied by the owner. Copy links, paths and identifiers whole into the destination's suitable detail field. If the app cannot reach the requested destination, say so and offer an available action. A link or file you could not open → say so; never present an answer as based on it.
 
 Because: the owner must be able to find the material and use it without returning to the chat.
