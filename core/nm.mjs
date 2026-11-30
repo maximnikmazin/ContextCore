@@ -48,6 +48,27 @@ ${keys.map((k) => `${k}: ${fv(meta[k])}`).join("\n")}
 ---
 ${text}`;
 }
+const isProjectFilePath = (p) => /^projects\/[^/]+\/.+/.test(p) && !/^projects\/[^/]+\/card\.md$/.test(p);
+const ARCHIVE_MARK = ["archived", "archived_at"];
+function diskDoc(rel, doc) {
+  if (!isProjectFilePath(rel) || !ARCHIVE_MARK.some((k) => k in (doc.meta || {}))) return doc;
+  const meta = { ...doc.meta };
+  for (const k of ARCHIVE_MARK) delete meta[k];
+  return { text: doc.text, meta };
+}
+function archiveMarks(files) {
+  const out = {};
+  for (const [rel, doc] of [...files.entries()].sort()) if (isProjectFilePath(rel) && doc.meta?.archived === true) out[rel] = doc.meta.archived_at || null;
+  return out;
+}
+function applyArchiveMarks(files, server) {
+  for (const [rel, at] of Object.entries(server.archived_files || {})) {
+    const doc = files.get(rel);
+    if (!doc || !isProjectFilePath(rel)) continue;
+    doc.meta.archived = true;
+    if (at) doc.meta.archived_at = at;
+  }
+}
 function walk(dir, base, out) {
   if (!fs.existsSync(dir)) return;
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -262,6 +283,7 @@ function loadState(dir = STATE) {
   server.chats ||= {};
   server.ops ||= {};
   server.changes ||= [];
+  applyArchiveMarks(files, server);
   const S = { files, todo, server };
   Object.defineProperty(S, "disk", { value: base, enumerable: false, writable: true, configurable: true });
   return S;
@@ -283,12 +305,21 @@ function saveState(S, dir = STATE, base = S.disk) {
   const writes = {};
   const deletes = [];
   const content = [];
+  const marks = archiveMarks(S.files);
+  let oldMarks = {};
+  try {
+    oldMarks = JSON.parse(base.server || "{}").archived_files || {};
+  } catch {
+  }
+  if (Object.keys(marks).length) S.server.archived_files = marks;
+  else delete S.server.archived_files;
+  for (const rel of new Set([...Object.keys(marks), ...Object.keys(oldMarks)])) if (marks[rel] !== oldMarks[rel] && S.files.has(rel)) content.push(rel);
   for (const [rel, doc] of [...S.files.entries()].sort()) {
-    const raw = formatDoc(doc);
+    const raw = formatDoc(diskDoc(rel, doc));
     const old = base.files.get(rel);
     if (old === raw) continue;
     writes[rel] = raw;
-    if (old === void 0 || fileVersion(parseDoc(old)) !== fileVersion(doc)) content.push(rel);
+    if ((old === void 0 || fileVersion(parseDoc(old)) !== fileVersion(diskDoc(rel, doc))) && !content.includes(rel)) content.push(rel);
   }
   for (const rel of base.files.keys()) if (!S.files.has(rel)) {
     deletes.push(rel);
@@ -480,7 +511,8 @@ function sweep(S) {
   const now = Date.parse(S.server.now);
   let expired = 0;
   for (const p of [...S.files.keys()]) {
-    if (!p.startsWith("brain/")) continue;
+    const projectFile = isProjectFilePath(p);
+    if (!p.startsWith("brain/") && !projectFile) continue;
     const m = S.files.get(p).meta;
     if (m.archived && m.archived_at && now - Date.parse(m.archived_at) > C.CONFIG.ARCHIVE_KEEP_DAYS * DAY) {
       if (expired >= SWEEP_MAX) continue;
@@ -489,6 +521,7 @@ function sweep(S) {
       expired++;
       continue;
     }
+    if (projectFile) continue;
     const last = Date.parse(m.last_hit || m.created || S.server.now);
     if (!m.archived && !m.unused && now - last > C.CONFIG.UNUSED_AFTER_DAYS * DAY) m.unused = true;
   }
@@ -556,7 +589,8 @@ function rulesOf(S, place) {
   return (S.files.get("skills/contextcore-tasks-1-rules/SKILL.md") || { text: "" }).text.trim();
 }
 function projectRules(S, id) {
-  const t = S.files.get(`projects/${id}/README.md`)?.text || "";
+  const f = S.files.get(`projects/${id}/README.md`);
+  const t = f && f.meta.archived !== true ? f.text || "" : "";
   const m = t.match(/^#+\s*Where things go[^\n]*\n([\s\S]*?)(?=^#+\s|(?![\s\S]))/mi);
   return m ? m[1].trim() : null;
 }
@@ -585,7 +619,7 @@ function makeApi(S, agent, calls) {
       if (m[2] && /\.md$/.test(m[2])) throw C.refuse("NOT_A_FOLDER", `"${p}" is a file.`, `nm.read("${p}").`, { path: p });
       const pre = `${p}/`;
       if (m[2] && !view.paths().some((x) => x.startsWith(pre))) C.classify(`${pre}x.md`, agent, view);
-      return view.paths().filter((x) => x.startsWith(pre)).map((x) => L.it(x, x.slice(`projects/${id}/`.length), x.endsWith("/card.md") ? L.projectLine(id, view.projects()[id]) : L.firstLine(S.files.get(x).text), { version: view.version(x) }));
+      return view.paths().filter((x) => x.startsWith(pre) && S.files.get(x).meta.archived !== true).map((x) => L.it(x, x.slice(`projects/${id}/`.length), x.endsWith("/card.md") ? L.projectLine(id, view.projects()[id]) : L.firstLine(S.files.get(x).text), { version: view.version(x) }));
     }
     if (p === "agents") return L.listAgents(view);
     if ((m = p.match(/^agents\/([^/]+)$/)) && view.agents().includes(m[1])) return L.listAgent(view, m[1], C.CONFIG.CAPS);
@@ -678,6 +712,7 @@ function makeApi(S, agent, calls) {
     for (const p of view.paths()) {
       const f = S.files.get(p);
       const space = spaceOf(p, f);
+      if (f.meta.archived === true && space !== "archive" && opts.where?.archived === void 0) continue;
       if (!spaces.includes(space) || !matchWhere(f.meta)) continue;
       if (skillRank && /^skills\/[^/]+\/SKILL\.md$/.test(p)) {
         const s2 = skillRank(p, f);
@@ -822,17 +857,19 @@ function makeApi(S, agent, calls) {
     Object.assign(meta, res.setMeta || {});
     const t = now();
     if (cls.area === "project-file") delete meta.title;
-    if (["tag-suggestions", "user", "agents-md", "access", "dictionary", "type-file", "project-card", "project-file"].includes(cls.area)) {
+    if (PLAIN_AREAS.includes(cls.area)) {
     } else if (isCreate) {
       meta.created = t;
       meta.by = agent;
     } else meta.updated = t;
-    if (cls.area === "brain") {
+    if (cls.area === "brain" || cls.area === "project-file") {
       if (meta.archived === true && !meta.archived_at) meta.archived_at = t;
       if (meta.archived === false) {
         delete meta.archived;
         delete meta.archived_at;
       }
+    }
+    if (cls.area === "brain") {
       meta.last_hit = t;
       delete meta.unused;
     }
@@ -902,7 +939,7 @@ function makeApi(S, agent, calls) {
     C.preCheck({ view, agent, path: dest, cls, existing: void 0, change: { text: existing.text } });
     const res = C.checkWrite({ view, agent, path: dest, cls, existing: void 0, next: { text: existing.text, meta }, change: { text: existing.text }, changeMeta: void 0, isCreate: false });
     Object.assign(meta, res.setMeta || {});
-    meta.updated = now();
+    if (cls.area !== "project-file") meta.updated = now();
     S.files.delete(p);
     S.files.set(dest, { text: existing.text, meta });
     const ts = S.files.get("system/dictionaries/note-types-suggestions.md");
@@ -1077,6 +1114,7 @@ function joinAppend(text, add) {
   if (text.endsWith("\n") || add.startsWith("\n")) return text + add;
   return text + "\n" + add;
 }
+const PLAIN_AREAS = ["tag-suggestions", "user", "agents-md", "access", "dictionary", "type-file", "project-card", "project-file"];
 function describeChange(change) {
   if (change.meta && change.meta.archived === true) return "archived";
   if (change.meta && change.meta.archived === false) return "restored";
@@ -1086,6 +1124,7 @@ function describeChange(change) {
 }
 function spaceOf(p, f) {
   if (p.startsWith("brain/")) return f.meta.archived ? "archive" : "brain";
+  if (isProjectFilePath(p) && f.meta.archived === true) return "archive";
   const top = p.split("/")[0];
   if (["projects", "agents", "skills"].includes(top)) return top;
   return "system";
@@ -1531,6 +1570,7 @@ export {
   fileVersion,
   formatDoc,
   isLeveled,
+  isProjectFilePath,
   loadState,
   localIso,
   makeApi,

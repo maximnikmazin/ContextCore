@@ -39,6 +39,7 @@ const BRAIN_META = ["title", "type", "origin", "source", "original", "summary", 
 const SERVER_META = ["unused", "created", "by", "updated", "last_hit", "archived_at", "told_at", "installed"];
 const PROJECT_ROOT_FILES = ["README.md", "STATUS.md", "CRITERIA.md"];
 const PROJECT_PLACES = [...PROJECT_ROOT_FILES, "tasks/<YYMMDD-name>/task.md", "context/<folder>/<file>.md"];
+const PROJECT_ARCHIVE_HELP = 'To delete a project file: nm.write(path, {meta: {archived: true}}, version); it leaves list and the default find, nm.find({query, in: "archive"}) finds it, it is kept 30 days. To bring it back: nm.write(path, {meta: {archived: false}}, version).';
 const DICTS = { "note-types": "types", "task-statuses": "tasks", "task-priority": "tasks", "task-limits": "system" };
 const DICT_MARKS = { "note-types": [], "task-statuses": ["default", "closed"], "task-priority": ["default"], "task-limits": [] };
 const DICT_OPTIONAL = ["task-limits"];
@@ -258,8 +259,15 @@ function checkWrite(c) {
     case "project-card":
       return checkCard(c);
     case "project-file": {
-      const extra = Object.keys(c.changeMeta || {}).filter((k) => k !== "title");
-      if (extra.length) throw refuse("UNKNOWN_FIELD", `A project file has no meta ("${extra[0]}").`, "Send only text (and meta.title for a new file); put everything into the text, as the README says.", { path: c.path, field: extra[0] });
+      const keys = Object.keys(c.changeMeta || {});
+      const extra = keys.filter((k) => k !== "title" && k !== "archived");
+      if (extra.length) throw refuse("UNKNOWN_FIELD", `A project file has no meta ("${extra[0]}").`, `Send only text (and meta.title for a new file); put everything into the text, as the README says. ${PROJECT_ARCHIVE_HELP}`, { path: c.path, field: extra[0] });
+      if (keys.includes("archived")) {
+        const a = c.changeMeta.archived;
+        if (typeof a !== "boolean") throw refuse("UNKNOWN_VALUE", "archived must be true or false.", PROJECT_ARCHIVE_HELP, { path: c.path, field: "archived", allowed: [true, false] });
+        if (c.isCreate) throw refuse("NOT_FOUND", `"${c.path}" does not exist, so it can't be archived or restored.`, 'Find the file with nm.list or nm.find({query, in: "archive"}) first.', { path: c.path });
+        if (keys.length > 1 || ["text", "append", "replace"].some((k) => c.change[k] !== void 0)) throw bad("Archive or restore a project file in a call of its own.", `First nm.write(path, {meta: {archived: ${a}}}, version), then change the text with the version it returns.`);
+      }
       return { setMeta: {} };
     }
     case "agent":
@@ -718,6 +726,7 @@ export {
   NM_FUNCTIONS,
   OLD_ORIGINS,
   ORIGINS,
+  PROJECT_ARCHIVE_HELP,
   PROJECT_PLACES,
   PROJECT_ROOT_FILES,
   REMOVED_META,
