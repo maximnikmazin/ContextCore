@@ -193,7 +193,7 @@ function startSkillLine(s) {
   return line + tail;
 }
 function listSkills(view) {
-  return view.skills().map((s) => it(`skills/${s.name}/`, s.name, skillLine(s)));
+  return view.skills().filter((s) => !s.archived).map((s) => it(`skills/${s.name}/`, s.name, skillLine(s)));
 }
 function listSkill(view, name) {
   const s = view.skills().find((x) => x.name === name);
@@ -211,7 +211,7 @@ function listDictionaries(view, agent) {
   return out;
 }
 function skillListAsHits(view) {
-  return view.skills().map((s) => ({ path: `skills/${s.name}/SKILL.md`, space: "skills", title: s.name, meta: { when: s.when }, snippet: "", version: view.version(`skills/${s.name}/SKILL.md`) }));
+  return view.skills().filter((s) => !s.archived).map((s) => ({ path: `skills/${s.name}/SKILL.md`, space: "skills", title: s.name, meta: { when: s.when }, snippet: "", version: view.version(`skills/${s.name}/SKILL.md`) }));
 }
 const VECTOR_HEADINGS = { endeavor: "Endeavor", maintenance: "Maintenance", wellbeing: "Wellbeing", growth: "Growth", joy: "Joy" };
 function todoSections(view, isOpen, posOf, levelOrder, vectorOrder, over, topCount = (l) => l.length) {

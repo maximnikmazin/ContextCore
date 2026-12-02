@@ -720,23 +720,25 @@ function makeApi(S, agent, calls) {
     };
     const hits = [];
     const skillRank = spaces.includes("skills") && q.length ? skillRanker(S, view, opts.query) : null;
+    const archiveRank = skillRank && spaces.includes("archive") ? skillRanker(S, view, opts.query, true) : null;
     for (const p of view.paths()) {
       const f = S.files.get(p);
       const space = spaceOf(p, f);
+      if (inArchivedSkill(p)) continue;
       if (f.meta.archived === true && space !== "archive" && opts.where?.archived === void 0) continue;
       if (!spaces.includes(space) || !matchWhere(f.meta)) continue;
       if (skillRank && /^skills\/[^/]+\/SKILL\.md$/.test(p)) {
-        const s2 = skillRank(p, f);
+        const s2 = (space === "archive" ? archiveRank : skillRank)(p, f);
         if (!s2) continue;
         hits.push({ s: s2 * 10, hit: { path: p, space, title: p.split("/")[1], meta: publicMeta(f.meta), snippet: String(f.meta.description || "").slice(0, 240), version: fileVersion(f) } });
         continue;
       }
       if (skillRank && space === "skills") continue;
-      let s = scoreOf(f.meta.title || p.split("/").pop(), `${p} ${f.text} ${[].concat(f.meta.source || []).join(" ")} ${f.meta.original || ""} ${f.meta.type || ""} ${f.meta.when || ""} ${listWords(f.meta)}`);
+      let s = scoreOf(titleOf(p, f), `${p} ${f.meta.description || ""} ${f.text} ${[].concat(f.meta.source || []).join(" ")} ${f.meta.original || ""} ${f.meta.type || ""} ${f.meta.when || ""} ${listWords(f.meta)}`);
       if (!s) continue;
       if (f.meta.origin === "owner") s *= 1.2;
       if (f.meta.origin === "saved") s *= 0.8;
-      hits.push({ s, hit: { path: p, space, title: f.meta.title || /^projects\/[^/]+\/card\.md$/.test(p) && L.parseCard(f.text).name || /^projects\//.test(p) && L.firstLine(f.text).replace(/^#+\s*/, "") || p, meta: publicMeta(f.meta), snippet: snippet(f.text, q), version: fileVersion(f) } });
+      hits.push({ s, hit: { path: p, space, title: titleOf(p, f), meta: publicMeta(f.meta), snippet: snippet(f.text, q), version: fileVersion(f) } });
     }
     if (spaces.includes("todo")) {
       const open = openTest(S);
@@ -764,7 +766,7 @@ function makeApi(S, agent, calls) {
       const f = S.files.get(p);
       const sp = spaceOf(p, f);
       if (f.meta.archived === true && sp !== "archive" && opts.where?.archived === void 0) continue;
-      if (noteSpaces.includes(sp) && matchWhere(f.meta)) docs.push({ path: p, title: f.meta.title || "", text: f.text || "", summary: `${f.meta.summary || ""} ${listWords(f.meta)}`.trim(), names: [].concat(f.meta.other_names || []) });
+      if (noteSpaces.includes(sp) && matchWhere(f.meta)) docs.push({ path: p, title: f.meta.title || (isSkillMain(p) ? p.split("/")[1] : ""), text: f.text || "", summary: `${f.meta.summary || ""} ${f.meta.description || ""} ${listWords(f.meta)}`.trim(), names: [].concat(f.meta.other_names || []) });
     }
     const visible = new Set(docs.map((d) => d.path));
     const words = buildWordIndex(docs).score(opts.query);
@@ -820,7 +822,14 @@ function makeApi(S, agent, calls) {
     if (m) return `20${m[1]}-${m[2]}-${m[3]}`;
     return String(f.meta.created || "").slice(0, 10);
   }
+  function inArchivedSkill(p) {
+    const m = p.match(/^skills\/([^/]+)\/(.+)$/);
+    if (!m || m[2] === "SKILL.md") return false;
+    const main = S.files.get(`skills/${m[1]}/SKILL.md`);
+    return !!main && main.meta.archived === true;
+  }
   function titleOf(p, f) {
+    if (isSkillMain(p)) return p.split("/")[1];
     return f.meta.title || /^projects\/[^/]+\/card\.md$/.test(p) && L.parseCard(f.text).name || /^projects\//.test(p) && L.firstLine(f.text).replace(/^#+\s*/, "") || p;
   }
   function write(p, change, version, extra) {
@@ -877,7 +886,7 @@ function makeApi(S, agent, calls) {
       meta.created = t;
       meta.by = agent;
     } else meta.updated = t;
-    if (cls.area === "brain" || cls.area === "project-file") {
+    if (cls.area === "brain" || cls.area === "project-file" || cls.area === "skill" && cls.file === "SKILL.md") {
       if (meta.archived === true && !meta.archived_at) meta.archived_at = t;
       if (meta.archived === false) {
         delete meta.archived;
@@ -1002,9 +1011,11 @@ function makeApi(S, agent, calls) {
       S.todo.tasks.push(t);
       if (isOpen(t)) insert(S, t, patch.position, isOpen);
       else t.closed_at = t0;
+      logTask(t, "created");
     } else {
       t = existing;
       wasOpen = isOpen(t);
+      const v0 = taskVersion(t);
       const oldKey = seqKey(S, t);
       const oldPriority = t.priority;
       const oldLinks = [t.project, t.vector];
@@ -1021,6 +1032,8 @@ function makeApi(S, agent, calls) {
         if (isOpen(t)) insert(S, t, patch.position, isOpen);
       }
       if (oldLinks[0] !== t.project || oldLinks[1] !== t.vector) cascade(t);
+      if (wasOpen !== isOpen(t)) logTask(t, isOpen(t) ? "reopened" : "closed");
+      else if (taskVersion(t) !== v0) logTask(t, "changed");
     }
     const closedSteps = [];
     if (existing && wasOpen && !isOpen(t)) {
@@ -1034,6 +1047,7 @@ function makeApi(S, agent, calls) {
             c.order = null;
             setSeq(seqOf(S, key, isOpen, c));
             closedSteps.push(c.id);
+            logTask(c, "closed");
             noteRunVersion(`todo/${c.id}`, taskVersion(c));
           }
           walk2(c.id);
@@ -1089,10 +1103,17 @@ function makeApi(S, agent, calls) {
     for (const c of S.todo.tasks.filter((x) => x.parent === t.id)) {
       c.project = t.project;
       c.vector = t.vector;
+      logTask(c, "changed");
       cascade(c);
     }
   }
-  const api = { list, read, find, write, save_task };
+  function logTask(t, what) {
+    S.server.changes.push({ at: S.server.now, path: `todo/${t.id}`, by: agent, what });
+  }
+  function changes(opts) {
+    return changeFeed(S, view, agent, opts);
+  }
+  const api = { list, read, find, write, save_task, changes };
   const wrapped = {};
   for (const [name, fn] of Object.entries(api)) {
     wrapped[name] = (...args) => {
@@ -1137,9 +1158,11 @@ function describeChange(change) {
   if (change.text !== void 0 || change.replace) return "changed";
   return "meta changed";
 }
+const isSkillMain = (p) => /^skills\/[^/]+\/SKILL\.md$/.test(p);
 function spaceOf(p, f) {
   if (p.startsWith("brain/")) return f.meta.archived ? "archive" : "brain";
   if (isProjectFilePath(p) && f.meta.archived === true) return "archive";
+  if (isSkillMain(p) && f.meta.archived === true) return "archive";
   const top = p.split("/")[0];
   if (["projects", "agents", "skills"].includes(top)) return top;
   return "system";
@@ -1150,12 +1173,13 @@ function skillTokens(s) {
   return String(s || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1 && !SKILL_STOP.has(w)).map(stem);
 }
 const SKILL_FIELDS = [["triggers", 4], ["use_cases", 4], ["description", 3], ["tags", 2], ["name", 2], ["body", 0.3]];
-function skillRanker(S, view, query) {
+function skillRanker(S, view, query, archived = false) {
   const docs = [];
   for (const p of view.paths()) {
     if (!/^skills\/[^/]+\/SKILL\.md$/.test(p)) continue;
     const f = S.files.get(p);
     const name = p.split("/")[1];
+    if (f.meta.archived === true !== archived) continue;
     const fields = {
       triggers: [].concat(f.meta.triggers || []).join(" "),
       use_cases: [].concat(f.meta.use_cases || []).join(" "),
@@ -1415,6 +1439,143 @@ function changesFor(S, agent, sinceMs, upto = S.server.changes.length, from = 0,
   }
   return [...byPath.values()];
 }
+const FEED_PLACES = ["brain", "todo", "rules", "skills", "projects", "project-files", "agents"];
+const FEED_DEFAULT = FEED_PLACES.filter((p) => p !== "project-files");
+const FEED_PAGE = 50;
+const FEED_STATES = ["archived", "restored", "closed", "reopened"];
+function feedPlace(p, agent, wide) {
+  if (p.startsWith("brain/")) return "brain";
+  if (p.startsWith("todo/")) return "todo";
+  if (p === "user.md" || p === "agents.md" || p.startsWith("system/dictionaries/") && p !== "system/dictionaries/note-types-suggestions.md") return "rules";
+  if (p.startsWith("skills/")) return "skills";
+  if (/^projects\/[^/]+\/card\.md$/.test(p)) return "projects";
+  if (p.startsWith("projects/")) return "project-files";
+  if (p.startsWith(`agents/${agent}/`) || wide && p.startsWith("agents/")) return "agents";
+  return null;
+}
+const feedKind = (what) => what === "created" ? "new" : FEED_STATES.includes(what) ? what : /^moved from /.test(what) ? "moved" : "changed";
+const feedBad = (message) => C.bad(message, 'nm.changes() since your last check, nm.changes({since: "<an as_of, e.g. 2026-12-01T00:36:20+04:00>", in?: ["brain", "todo", "rules", "skills", "projects", "project-files", "agents"]}), or nm.changes({cursor}).');
+function feedCursor(S, raw) {
+  let c;
+  try {
+    c = JSON.parse(Buffer.from(String(raw), "base64url").toString("utf8"));
+  } catch {
+    c = null;
+  }
+  const iso = (x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}T/.test(x) && Number.isFinite(Date.parse(x));
+  const len = S.server.changes.length;
+  const ok = c && typeof c === "object" && !Array.isArray(c) && iso(c.s) && Number.isInteger(c.u) && c.u >= 0 && c.u <= len && (c.n === void 0 || Number.isInteger(c.n) && c.n >= 0 && c.n <= c.u) && Array.isArray(c.k) && c.k.length === 2 && Number.isFinite(c.k[0]) && typeof c.k[1] === "string" && Array.isArray(c.i) && c.i.length > 0 && c.i.every((x) => FEED_PLACES.includes(x)) && new Set(c.i).size === c.i.length;
+  if (!ok) throw feedBad("This cursor is not one nm.changes gave: pass the cursor from the last nm.changes answer as it came, or start again without one.");
+  return c;
+}
+function changeFeed(S, view, agent, opts) {
+  if (opts === void 0 || opts === null) opts = {};
+  if (typeof opts === "string") opts = { since: opts };
+  if (typeof opts !== "object" || Array.isArray(opts)) throw feedBad("changes takes {since?, in?, cursor?}.");
+  const extra = Object.keys(opts).filter((k) => !["since", "in", "cursor"].includes(k));
+  if (extra.length) throw feedBad(`changes has no field ${extra.map((k) => `"${k}"`).join(", ")}.`);
+  let since;
+  let sinceIdx;
+  let from;
+  let upto;
+  let after = null;
+  let places;
+  if (opts.cursor !== void 0) {
+    const c = feedCursor(S, opts.cursor);
+    since = c.s;
+    sinceIdx = c.n;
+    upto = c.u;
+    after = c.k;
+    places = c.i;
+    from = "cursor";
+  } else {
+    if (opts.since !== void 0) {
+      const t = Date.parse(opts.since);
+      if (typeof opts.since !== "string" || isNaN(t) || !/^\d{4}-\d{2}-\d{2}T/.test(opts.since)) throw C.refuse("BAD_SINCE", `since "${opts.since}" is not a time.`, 'Pass an ISO time with its offset, e.g. an as_of from start or whats_new ("2026-12-01T00:36:20+04:00"), or leave since out for the changes since your last check.');
+      since = new Date(t).toISOString();
+      from = "given";
+    } else {
+      const last = (S.server.feed_checked || {})[agent];
+      const asOf = (S.server.last_as_of || {})[agent];
+      if (last) {
+        since = typeof last === "string" ? last : last.at;
+        if (typeof last === "object") sinceIdx = last.n;
+        from = "last_check";
+      } else if (asOf) {
+        since = asOf;
+        from = "last_as_of";
+      } else throw C.refuse("BAD_SINCE", 'You have no earlier check and no as_of, so there is no "since".', 'Pass since, e.g. nm.changes({since: "2026-11-24T00:00:00+04:00"}).');
+    }
+    const want = opts.in === void 0 ? FEED_DEFAULT : Array.isArray(opts.in) ? opts.in : [opts.in];
+    const wrong = want.filter((x) => !FEED_PLACES.includes(x));
+    if (!want.length || wrong.length) throw C.refuse("UNKNOWN_VALUE", `changes has no place ${wrong.map((x) => `"${x}"`).join(", ") || "(none given)"}.`, `in takes one or more of ${FEED_PLACES.map((x) => `"${x}"`).join(", ")}; leave it out for all but "project-files".`, { field: "in", allowed: FEED_PLACES });
+    places = [...new Set(want)];
+    upto = S.server.changes.length;
+    (S.server.feed_checked ||= {})[agent] = { at: S.server.now, n: upto };
+  }
+  const sinceMs = Date.parse(since);
+  const wide = (view.rights().system || []).includes(agent);
+  const byPath = new Map();
+  S.server.changes.slice(0, upto).forEach((c, idx) => {
+    const t = Date.parse(c.at);
+    if (!(t > sinceMs || sinceIdx !== void 0 && t === sinceMs && idx >= sinceIdx)) return;
+    const place = feedPlace(c.path, agent, wide);
+    if (!place || !places.includes(place)) return;
+    if (c.by === agent && c.path.startsWith(`agents/${agent}/data/`)) return;
+    if (!byPath.has(c.path)) byPath.set(c.path, { place, evs: [] });
+    byPath.get(c.path).evs.push(c);
+  });
+  const closed = view.closedStatuses();
+  const items = [];
+  for (const [p, { place, evs }] of byPath) {
+    const kinds = evs.map((c) => feedKind(c.what));
+    const by = [...new Set(evs.map((c) => c.by))];
+    const last = evs[evs.length - 1];
+    const o = { path: p, place };
+    let nowState;
+    if (place === "todo") {
+      const t = view.task(p.slice(5));
+      if (!t) continue;
+      Object.assign(o, { short: t.short ?? null, title: t.title, status: t.status });
+      nowState = closed.has(t.status) ? "closed" : "reopened";
+    } else {
+      const f = S.files.get(p);
+      if (!f) continue;
+      const title = f.meta.title || place === "projects" && L.parseCard(f.text).name || L.firstLine(f.text).replace(/^#+\s*/, "").slice(0, 120) || p.split("/").pop();
+      o.title = title;
+      if (f.meta.type) o.type = f.meta.type;
+      if (f.meta.archived === true) o.archived = true;
+      nowState = f.meta.archived === true ? "archived" : "restored";
+    }
+    const lastState = [...kinds].reverse().find((k) => FEED_STATES.includes(k));
+    const reached = lastState && lastState === nowState;
+    if (kinds.includes("new")) o.what = o.archived ? "archived" : "new";
+    else if (reached) o.what = lastState;
+    else if (kinds.includes("moved")) {
+      o.what = "moved";
+      const src = evs.find((c) => /^moved from /.test(c.what)).what.slice("moved from ".length);
+      if (feedPlace(src, agent, wide)) o.from = src;
+    } else o.what = "changed";
+    o.by = by;
+    o.at = localIso(S, last.at);
+    if (evs.length > 1) o.edits = evs.length;
+    o.version = place === "todo" ? taskVersion(view.task(p.slice(5))) : fileVersion(S.files.get(p));
+    o._ms = Date.parse(last.at);
+    items.push(o);
+  }
+  items.sort((a, b) => b._ms - a._ms || a.path.localeCompare(b.path));
+  const rest = after ? items.filter((x) => x._ms < after[0] || x._ms === after[0] && x.path.localeCompare(after[1]) > 0) : items;
+  const page = rest.slice(0, FEED_PAGE);
+  const key = page.length ? [page[page.length - 1]._ms, page[page.length - 1].path] : null;
+  for (const x of items) delete x._ms;
+  const out = { since: localIso(S, since), since_from: from, checked_at: localIso(S), items: page, total: items.length };
+  if (rest.length > FEED_PAGE) {
+    const c = { s: since, u: upto, k: key, i: places };
+    if (sinceIdx !== void 0) c.n = sinceIdx;
+    out.cursor = Buffer.from(JSON.stringify(c)).toString("base64url");
+  }
+  return out;
+}
 async function runProgram(S, agent, opId, code, calls) {
   S.server.refused ||= {};
   const now = Date.parse(S.server.now);
@@ -1459,7 +1620,7 @@ async function runProgram(S, agent, opId, code, calls) {
   for (const sk of makeView(T).skills()) {
     const p = `skills/${sk.name}/SKILL.md`;
     const before = T.files.get(p).meta.before || [];
-    if (C.isLayerSkill(sk.name)) continue;
+    if (C.isLayerSkill(sk.name) || sk.archived) continue;
     if (!before.some((f) => called.has(f))) continue;
     if (((T.server.read_in_chat || {})[agent] || {})[p] === chat) continue;
     const sent = (T.server.read_first_sent ||= {})[agent] ||= {};
@@ -1479,7 +1640,7 @@ async function runOnce(S, agent, opId, code, calls) {
     if (cachedOp.code === codeHash) return { answer: cachedOp.answer, state: S, cached: true, ranAt: cachedOp.at };
     return { answer: C.refuse("OP_ID_REUSED", `op_id "${opId}" was already used with other code.`, 'Every new program needs an op_id you never used (e.g. "091204-2"). The same op_id only resends the SAME code after no answer or a timeout.'), state: S };
   }
-  const noAwait = code.match(/(?<!await\s{0,3})(?<!return\s{0,3})(?<![\w.])nm\.(read|write|list|find|save_task)\s*\(/);
+  const noAwait = code.match(/(?<!await\s{0,3})(?<!return\s{0,3})(?<![\w.])nm\.(read|write|list|find|save_task|changes)\s*\(/);
   if (noAwait && !/Promise\.all/.test(code)) return { answer: C.refuse("MISSING_AWAIT", `Nothing ran: nm.${noAwait[1]}(…) has no await.`, `Put await before every nm call (const x = await nm.${noAwait[1]}(…)) and run it again with a new op_id.`), state: S };
   const T = cloneState(S);
   const api = makeApi(T, agent, calls);
@@ -1578,6 +1739,7 @@ ${Object.entries(r).map(([k, v]) => `${k}: [${v.join(", ")}]`).join("\n")}
   return [...applied, name];
 }
 export {
+  FEED_PLACES,
   HERE,
   OVERRIDES,
   STATE,
@@ -1585,6 +1747,7 @@ export {
   StorageFailure,
   WORLD,
   appendText,
+  changeFeed,
   clearPending,
   cloneState,
   fileVersion,

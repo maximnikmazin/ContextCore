@@ -62,7 +62,7 @@ const VECTORS = {
   joy: "pure pleasure"
 };
 const VECTOR_SAY = { endeavor: "your main work", maintenance: "upkeep", wellbeing: "health and rest", growth: "learning", joy: "just for fun" };
-const NM_FUNCTIONS = ["list", "read", "find", "write", "save_task"];
+const NM_FUNCTIONS = ["list", "read", "find", "write", "save_task", "changes"];
 const BEFORE_NAMES = [...NM_FUNCTIONS, "list:todo"];
 const VECTOR_ORDER = ["endeavor", "maintenance", "wellbeing", "growth", "joy"];
 const LEVELS_OVER = 7;
@@ -73,6 +73,7 @@ const BRAIN_META = ["title", "type", "origin", "source", "original", "summary", 
 const SERVER_META = ["unused", "created", "by", "updated", "last_hit", "archived_at", "told_at", "installed"];
 const PROJECT_ROOT_FILES = ["README.md", "STATUS.md", "CRITERIA.md"];
 const PROJECT_PLACES = [...PROJECT_ROOT_FILES, "tasks/<YYMMDD-name>/task.md", "context/<folder>/<file>.md"];
+const SKILL_ARCHIVE_HELP = 'To archive a skill: nm.write("skills/<name>/SKILL.md", {meta: {archived: true}}, version); it leaves list("skills"), skill search and start, nm.find({query, in: "archive"}) finds it, nm.read of its path still works, and it is kept (no 30-day expiry). To bring it back: the same with {meta: {archived: false}}.';
 const PROJECT_ARCHIVE_HELP = 'To delete a project file: nm.write(path, {meta: {archived: true}}, version); it leaves list and the default find, nm.find({query, in: "archive"}) finds it, it is kept 30 days. To bring it back: nm.write(path, {meta: {archived: false}}, version).';
 const DICTS = { "note-types": "types", "task-statuses": "tasks", "task-priority": "tasks", "task-limits": "system" };
 const DICT_MARKS = { "note-types": [], "task-statuses": ["default", "closed"], "task-priority": ["default"], "task-limits": [] };
@@ -567,6 +568,12 @@ function checkSkill({ agent, path, cls, next, changeMeta, isCreate, view, existi
   serverFields(changeMeta, path);
   if (cls.file === "SKILL.md") {
     if (!has(next.meta.when) && !has(next.meta.description)) throw refuse("MISSING_FIELD", 'A skill needs "description" (one line: when to use it).', 'Add meta.description: "<one line: when an agent should use this skill>".', { path, field: "description" });
+    if (changeMeta && "archived" in changeMeta) {
+      const v = changeMeta.archived;
+      if (typeof v !== "boolean") throw refuse("UNKNOWN_VALUE", "archived must be true or false.", SKILL_ARCHIVE_HELP, { path, field: "archived", allowed: [true, false] });
+      if (isCreate) throw refuse("NOT_FOUND", `"${path}" does not exist, so it can't be archived or restored.`, 'Find the skill with nm.list("skills") or nm.find({query, in: "archive"}) first.', { path });
+      if (v === true && isLayerSkill(cls.skill)) throw refuse("BAD_CALL", `"${cls.skill}" is a layer skill: start sends it to every agent with its right, so it can't be archived.`, "Change its lines instead (after the owner's yes), or archive a skill that is not a layer's.", { path });
+    }
     if (next.meta.type !== void 0 && next.meta.type !== "routine") throw refuse("BAD_LINE", `type "${next.meta.type}" is not a skill type.`, 'Use type: "routine", or leave type out.', { path, field: "type", allowed: ["routine"] });
     if (next.meta.type === "routine" && !has(next.meta.schedule)) throw refuse("MISSING_FIELD", 'A routine skill needs "schedule" (when the app runs it).', 'Add meta.schedule, e.g. "every day 09:00 (Europe/Berlin)".', { path, field: "schedule" });
     const ag = next.meta.agents;
@@ -818,6 +825,7 @@ export {
   SELF_RIGHTS,
   SERVER_META,
   SHAPE_CODES,
+  SKILL_ARCHIVE_HELP,
   SKILL_PATH_FIX,
   SPACES,
   SUMMARY_MAX,

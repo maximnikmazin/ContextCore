@@ -175,6 +175,8 @@ Call when the owner says "sync" (in any language) or a skill you are running say
 since = the latest as_of from start or whats_new in this chat (never a version from a save); none → call start.
 Returns a new as_of, now (the owner's day and time) and what changed since then in your
 folder, about_owner, shared_rules, your layers, the dictionaries, the skills and the project cards; notices as in start.
+Not the owner's notes or tasks. For what changed in notes, tasks, rules or skills since a time, at any message,
+not only on sync: nm.changes({since?, in?, cursor?}) in run (no since = since your last check).
 ```
 
 ### run(agent, code, op_id)

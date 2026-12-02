@@ -1,7 +1,7 @@
 import module from "node:module";
 import ivm from "isolated-vm";
 const LIMITS = { timeoutMs: 3e3, wallMs: 5e3, memoryMb: 64 };
-const NM_FUNCTIONS = ["list", "read", "find", "write", "save_task"];
+const NM_FUNCTIONS = ["list", "read", "find", "write", "save_task", "changes"];
 function toJs(code) {
   const wrapped = `async function __program__() {
 ${code}

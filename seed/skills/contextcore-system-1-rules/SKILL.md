@@ -7,7 +7,7 @@ not_for: ["rules for notes, tasks or note types → use that layer's skill (cont
 requires: ["none"]
 created: 2026-11-01T03:00:00.000Z
 by: owner
-updated: 2026-11-30T20:23:41.385Z
+updated: 2026-12-02T13:15:19.518Z
 ---
 
 # System rules
@@ -29,6 +29,11 @@ Changing them
 6. Say what changed, in plain words.
 A new how-to → a new skill (skills/<name>/SKILL.md), after the same yes. Never change an installed skill (start
 shows no "the owner's own" on it).
+A skill no longer needed → archive it, after the same yes: nm.write("skills/<name>/SKILL.md", {meta: {archived:
+true}}, version). It leaves list("skills"), skill search and start; nm.find({query, in: "archive"}) finds it; it
+stays at its path, so a skill that reads it as a method still works; it is kept, with no 30-day expiry. Undo:
+the same with {archived: false}. A layer skill can't be archived. Deleting a skill's files for good is not done
+through ContextCoreMCP.
 
 Rights
 When: the owner asks to give an agent a right or to take one away.
@@ -41,3 +46,7 @@ Check: did the owner say yes in this chat to this exact change?
 
 Review of what agents saved: a routine skill of its own, skills/contextcore-review-1-memory/SKILL.md. Read it
 when the owner asks for a review or your app runs it.
+
+What changed in the owner's notes, tasks, rules or skills since a time (a weekly review, "what's new since
+Saturday"): nm.changes({since: "<as_of or ISO time>", in?: ["brain", "todo", "rules", "skills", "projects"]})
+in run; no since = since your last nm.changes. One short item per path; read only the items you need.

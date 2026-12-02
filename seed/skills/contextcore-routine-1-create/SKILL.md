@@ -7,7 +7,7 @@ not_for: ["a one-off reminder or a repeating task on the list → use contextcor
 requires: ["none"]
 created: 2026-11-04T17:30:00.000Z
 by: owner
-updated: 2026-11-07T16:36:18.635Z
+updated: 2026-12-02T13:15:19.518Z
 ---
 
 # contextcore-routine-1-create
@@ -32,6 +32,9 @@ Do:
    one, and remove any other copy of its steps in the app (an app skill, a memory).
 5. Later changes to what it does → change the skill, never the routine text. A new time → change the skill's
    schedule and the app's routine together.
+6. The owner stops a routine → remove it from your app, then archive its skill after the owner's yes:
+   nm.write("skills/<name>/SKILL.md", {meta: {archived: true}}, version). It leaves start, so no app schedules
+   it again; {archived: false} brings it back.
 Because: the skill is the one current version; any app builds the same routine from
   the skill's name.
 Not: steps or rules in the app's routine text; renaming a routine skill (every routine that names it breaks);
